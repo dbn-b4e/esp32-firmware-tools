@@ -413,8 +413,12 @@ def parse_partition_csv() -> Optional[List[Dict[str, str]]]:
                 if '# Name' in row:
                     row['Name'] = row.pop('# Name')
 
-                # Skip rows without Name
-                if not row.get('Name', '').strip():
+                # Short rows (comments containing commas) leave missing fields as None
+                row = {k: (v or '') for k, v in row.items() if k is not None}
+
+                # Skip rows without Name and comment lines
+                name = row.get('Name', '').strip()
+                if not name or name.startswith('#'):
                     continue
 
                 partitions.append(row)
@@ -844,6 +848,27 @@ def normalize_name(name: str) -> str:
     return re.sub(r'[_\s\-]+', '', name).lower()
 
 
+def sdk_include_dirs(sdk_path: str) -> List[str]:
+    """Include directories the core passes to the compiler (flags/includes)."""
+    try:
+        tokens = Path(sdk_path, 'flags', 'includes').read_text().split()
+    except OSError:
+        return []
+    return [os.path.join(sdk_path, 'include', tokens[i + 1].strip('"'))
+            for i, token in enumerate(tokens[:-1]) if token == '-iwithprefixbefore']
+
+
+def sdk_headers_found(includes: List[str]) -> set:
+    """Subset of includes resolved by the selected core's ESP-IDF SDK include path."""
+    try:
+        from .toolchain import build_properties
+        sdk_path = build_properties().get('compiler.sdk.path', '')
+    except Exception:
+        return set()
+    dirs = sdk_include_dirs(sdk_path) if sdk_path else []
+    return {inc for inc in includes if any(os.path.isfile(os.path.join(d, inc)) for d in dirs)}
+
+
 def validate_libraries(build_info: Dict) -> Dict[str, list]:
     """
     Validate that all included libraries are actually compiled.
@@ -869,6 +894,7 @@ def validate_libraries(build_info: Dict) -> Dict[str, list]:
 
     # Get incomplete libraries in /libraries folder
     incomplete_libs = get_incomplete_libraries()
+    sdk_found = sdk_headers_found(includes)
 
     for include_file in includes:
         # Extract just the base name (remove .h, handle path separators)
@@ -895,6 +921,11 @@ def validate_libraries(build_info: Dict) -> Dict[str, list]:
                         break
                 if found_compiled:
                     break
+
+        # Headers of the core's precompiled ESP-IDF SDK (e.g. Matter/CHIP
+        # app/server/OnboardingCodesUtil.h) are not libraries: never "missing".
+        if not found_compiled and include_file in sdk_found:
+            continue
 
         # Check incomplete libraries using normalized matching
         for incomplete_name in incomplete_libs.keys():

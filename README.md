@@ -55,6 +55,35 @@ B4E (base `bd707ec`, auteur David Baldwin / B4E). Les modules `arduino/project.p
 `arduino/toolchain.py` séparent configuration, politiques et découverte des
 outils Arduino. `common/console.py` reste indépendant du compilateur.
 
+## Matter : code d'appairage propre (essais)
+
+`matter/commissioning.py` génère une identité d'appairage Matter à la place du code
+de test du SDK (20202021 / 3840) : passcode, discriminator, sel et vérificateur
+SPAKE2+, QR `MT:...`, code manuel à 11 chiffres, PNG du QR. Validé contre les
+valeurs de référence du SDK (QR, code manuel et vérificateur).
+
+Dans `build-config.json` du projet, deux chemins optionnels (confinés au projet) :
+
+```json
+"paths": { "matter_identity": "commissioning", "matter_header": "sketch/matter_identity.h" }
+```
+
+```sh
+python3 build.py --project P matter new [--force]   # nouvelle identité (refuse d'écraser)
+python3 build.py --project P matter show            # QR dans le terminal + codes
+python3 build.py --project P --build                # régénère l'en-tête avant de compiler
+```
+
+Le firmware écrit l'en-tête dans la NVS `chip-factory` (`pin-code`, `discriminator`,
+`iteration-count` : u32 ; `salt`, `verifier` : base64) **avant** `Matter.begin()`.
+Les deux dossiers générés contiennent le passcode : ne jamais les versionner.
+VID/PID restent ceux de test (0xFFF1/0x8000) : le core Arduino précompilé
+n'embarque que le certificat d'attestation d'exemple ; un produit vendu demande
+VID, DAC par appareil et certification. Attention : dans Arduino 3.3.4,
+`Matter.getManualPairingCode()` et `getOnboardingQRCodeUrl()` renvoient le code de
+test en dur ; utiliser `GetQRCode()` / `GetManualPairingCode()` de
+`app/server/OnboardingCodesUtil.h`.
+
 Validation : `python3 -m unittest discover -s tests -v`.
 Compilation Arduino réelle B4E validée sur Mac uniquement ; aucun flash Linux
 ou Windows dans ce lot. La CI exécute les tests CLI sous macOS, Linux et Windows

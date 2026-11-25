@@ -18,12 +18,23 @@ def main():
         parser.print_help()
         print('Backend actuel : Arduino CLI. Ajouter --project CHEMIN --help pour ses options.')
         print('Releases : ajouter --project CHEMIN release --help (tag → build → full/delta)')
+        print('Matter : ajouter --project CHEMIN matter new|show [--force] (code d appairage propre, essais)')
         print('OTA autonome : python3 ota/zigbee_ota_generator.py --help ; python3 ota/delta_ota.py --help')
         return 0
     args,rest=parser.parse_known_args()
     if rest and rest[0]=='release':
         from release_tools.cli import main as release
         return release(args.project.resolve(),rest[1:])
+    if rest and rest[0]=='matter':
+        from matter.commissioning import project_main
+        return project_main(args.project.resolve(),rest[1:])
+    if any(a in ('--build','--auto') for a in rest):
+        from matter.commissioning import project_prepare_build
+        try:
+            if project_prepare_build(args.project.resolve()):return 2
+        except (ValueError,OSError,KeyError) as exc:
+            print(f'Build refused: {exc}',file=sys.stderr)
+            return 2
     os.environ['ESP32_BUILD_PROJECT']=str(args.project.resolve())
     sys.argv=[sys.argv[0],*rest]
     try:
