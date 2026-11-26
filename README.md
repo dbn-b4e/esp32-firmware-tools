@@ -345,3 +345,15 @@ privé du projet. Une destination existante est refusée. Voir
 [configuration, garanties et limites](docs/RELEASES.md). Le démonstrateur C6
 fournit une configuration de build seul : son firmware minimal n’a pas de client
 OTA, donc il n’annonce pas un support full/delta qu’il ne possède pas.
+
+## Plusieurs cores Arduino côte à côte
+
+Un projet épinglé sur la version installée dans le dossier Arduino par défaut (`~/Library/Arduino15`)
+l'utilise comme avant. S'il épingle une autre version, tous les appels `arduino-cli` passent par
+`~/Library/Arduino15-cores/esp32-<version>/` (variable `ARDUINO_DIRECTORIES_DATA`, qui reste prioritaire
+si elle est déjà définie). Les bibliothèques utilisateur restent communes.
+
+```sh
+python3 build.py --project P core show      # où est le core épinglé
+python3 build.py --project P core install   # le télécharger dans son dossier (étape volontaire)
+```

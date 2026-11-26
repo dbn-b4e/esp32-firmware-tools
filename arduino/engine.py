@@ -1102,7 +1102,7 @@ def generate_build_log(build_output: str, firmware_path: str = None) -> str:
         for lib in build_info["libraries"]:
             lib_path = lib['path']
             # Check if library is from Arduino core/packages
-            if 'Arduino15/packages' in lib_path or 'arduino15/packages' in lib_path:
+            if '/packages/' in lib_path and ('Arduino15' in lib_path or 'arduino15' in lib_path):
                 arduino_libs.append(lib)
             else:
                 external_libs.append(lib)

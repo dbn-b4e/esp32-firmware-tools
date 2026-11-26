@@ -19,9 +19,22 @@ def main():
         print('Backend actuel : Arduino CLI. Ajouter --project CHEMIN --help pour ses options.')
         print('Releases : ajouter --project CHEMIN release --help (tag → build → full/delta)')
         print('Matter : ajouter --project CHEMIN matter new|show [--force] (code d appairage propre, essais)')
+        print('Core : ajouter --project CHEMIN core show|install (core épinglé dans son propre dossier si besoin)')
         print('OTA autonome : python3 ota/zigbee_ota_generator.py --help ; python3 ota/delta_ota.py --help')
         return 0
     args,rest=parser.parse_known_args()
+    try:  # pinned core: its own arduino-cli data directory when absent from the default one
+        from arduino.project import load_config
+        from arduino.cores import select
+        config=load_config(args.project.resolve())
+        select(config)
+    except (ValueError,OSError,KeyError):
+        config=None  # reported by the command itself
+    if rest and rest[0]=='core':
+        from arduino.cores import project_main as core_main
+        if config is None:
+            print('Build refused: build-config.json illisible',file=sys.stderr);return 2
+        return core_main(config,rest[1:])
     if rest and rest[0]=='release':
         from release_tools.cli import main as release
         return release(args.project.resolve(),rest[1:])
