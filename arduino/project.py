@@ -39,10 +39,21 @@ def policy(root, config):
     return sys.modules[name]
 
 
+CONFIG_ENV='ESP32_BUILD_CONFIG'
+
+
+def config_name(environ=None):
+    """build-config.json, or build-config.<profile>.json chosen by ESP32_BUILD_CONFIG (one sketch, several boards)."""
+    name=(os.environ if environ is None else environ).get(CONFIG_ENV) or 'build-config.json'
+    require(re.fullmatch(r'build-config(?:\.[a-z0-9][a-z0-9_-]*)?\.json',name),'Invalid build configuration name: '+name)
+    return name
+
+
 def load_config(root):
     root=Path(root).resolve()
+    name=config_name()
     try:
-        c=json.loads((root/'build-config.json').read_text())
+        c=json.loads((root/name).read_text())
         require(c['schema_version']==1,'Unsupported configuration schema')
         require(c['core']['id']=='esp32:esp32','ESP32 core required')
         require(re.fullmatch(r'\d+\.\d+\.\d+',c['core']['version']), 'Exact core version required')
@@ -50,19 +61,20 @@ def load_config(root):
         require(isinstance(c['board']['options'],dict) and all(isinstance(k,str) and isinstance(v,str) and re.fullmatch(r'[A-Za-z0-9_-]+',k) and re.fullmatch(r'[A-Za-z0-9_.-]+',v) for k,v in c['board']['options'].items()),'Invalid board options')
         require(c['board']['options'].get('PartitionScheme')=='custom','Custom partition scheme required')
         require(re.fullmatch(r'esp32[a-z0-9]*',c['chip']), 'Explicit ESP32 chip required')
-        require(c['bootloader_offset'] in ('0x0','0x1000'), 'Explicit bootloader offset required')
+        require(c['bootloader_offset'] in ('0x0','0x1000','0x2000'), 'Explicit bootloader offset required')
         require(re.fullmatch(r'[A-Za-z_]\w*',c['version']['macro']), 'Invalid version macro')
         for name in ['sketch','partitions','version_header','requirements','build','firmware']:
             project_path(root,c['paths'][name])
         for relative in c['paths'].values():project_path(root,relative)
         sketch=project_path(root,c['paths']['sketch'])
-        require(project_path(root,c['paths']['partitions'])==sketch/'partitions.csv','Partition CSV must be compiled sketch partitions.csv')
+        partitions=project_path(root,c['paths']['partitions'])
+        require(partitions.parent==sketch and partitions.suffix=='.csv','Partition CSV must be a .csv file of the sketch folder')
         require(type(c['upload_baud']) is int and 0<c['upload_baud']<=2000000,'Invalid upload baud')
         p=policy(root,c)
         if p is not None:p.validate_config(root,c)
         return c
     except (KeyError,TypeError,json.JSONDecodeError) as e:
-        raise ValueError(f'Invalid build-config.json: {e}') from e
+        raise ValueError(f'Invalid {name}: {e}') from e
 
 
 def fqbn(config):

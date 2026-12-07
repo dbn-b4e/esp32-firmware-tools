@@ -25,6 +25,14 @@ def parse_layout(path,flash_size):
     return rows
 
 
+def partition_build_properties(csv_path):
+    """Arduino copies <sketch>/partitions.csv before each build; another CSV of the sketch replaces that hook."""
+    path=Path(csv_path)
+    if path.name=='partitions.csv':return []
+    return ['--build-property',f'recipe.hooks.prebuild.3.pattern=/bin/cp -f "{path}" "{{build.path}}/partitions.csv"',
+            '--build-property',f'recipe.hooks.prebuild.3.pattern.windows=cmd /c COPY /y "{path}" "{{build.path}}\\partitions.csv"']
+
+
 def flash_size(config):
     value=config['board']['options'].get('FlashSize','')
     require(re.fullmatch(r'\d+M',value),'FlashSize must specify MiB, e.g. 4M')

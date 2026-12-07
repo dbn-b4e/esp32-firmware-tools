@@ -43,4 +43,34 @@ class ProjectTests(unittest.TestCase):
    for change in [('littlefs,data,spiffs','littlefs,app,ota_1'),('otadata,data,ota','otadata,data,nvs')]:
     p.write_text(original.replace(*change))
     with self.subTest(change=change),self.assertRaises(ValueError):parse_layout(p,0x400000)
+ def test_named_configuration_selects_a_second_board(self):
+  a=self.api()
+  from unittest.mock import patch
+  with tempfile.TemporaryDirectory(dir=ROOT/'tests') as t:
+   r=Path(t);c=self.fixture(r)
+   s=json.loads(json.dumps(c));s['board']={'id':'esp32s31','options':{'FlashSize':'16M','PartitionScheme':'custom'}}
+   s['chip']='esp32s31';s['bootloader_offset']='0x2000';s['paths']['partitions']='src/node/partitions-b.csv'
+   (r/'src/node/partitions-b.csv').write_text((r/'src/node/partitions.csv').read_text())
+   (r/'build-config.b.json').write_text(json.dumps(s))
+   with patch.dict('os.environ',{'ESP32_BUILD_CONFIG':'build-config.b.json'}):
+    self.assertEqual(a.load_config(r)['chip'],'esp32s31')
+   with patch.dict('os.environ',{'ESP32_BUILD_CONFIG':''}):
+    self.assertEqual(a.load_config(r)['chip'],'esp32c6')
+   for name in ['../build-config.json','other.json','build-config..json','build-config.B.json']:
+    with self.subTest(name=name),patch.dict('os.environ',{'ESP32_BUILD_CONFIG':name}),self.assertRaises(ValueError):a.load_config(r)
+ def test_partition_csv_must_sit_in_the_sketch_folder(self):
+  a=self.api()
+  with tempfile.TemporaryDirectory(dir=ROOT/'tests') as t:
+   r=Path(t);c=self.fixture(r)
+   (r/'src/node/sub').mkdir();(r/'src/node/sub/p.csv').write_text('x')
+   for value in ['src/node/sub/p.csv','src/node/version.h']:
+    b=json.loads(json.dumps(c));b['paths']['partitions']=value;(r/'build-config.json').write_text(json.dumps(b))
+    with self.subTest(value=value),self.assertRaises(ValueError):a.load_config(r)
+ def test_other_partition_csv_replaces_the_arduino_copy_hook(self):
+  self.api()
+  from arduino.partitions import partition_build_properties
+  self.assertEqual(partition_build_properties('/p/sketch/partitions.csv'),[])
+  props=partition_build_properties('/p/sketch/partitions-s31.csv')
+  self.assertIn('recipe.hooks.prebuild.3.pattern=/bin/cp -f "/p/sketch/partitions-s31.csv" "{build.path}/partitions.csv"',props)
+  self.assertEqual(props.count('--build-property'),2)
 if __name__=='__main__':unittest.main()

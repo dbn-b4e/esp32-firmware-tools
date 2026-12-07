@@ -35,7 +35,7 @@ from pathlib import Path
 import re
 from .lib_manager import LibraryManager
 from .library_checker import check_requirements
-from .partitions import validate_layout
+from .partitions import validate_layout, partition_build_properties, check_table_matches
 
 # ============================================================================
 # CONFIGURATION
@@ -43,7 +43,7 @@ from .partitions import validate_layout
 
 # This is an internal engine. User configuration and entry point live at repo root.
 from .project import load_config, fqbn, project_path, firmware_version, check_environment
-from .project import current
+from .project import current, config_name
 ROOT, BUILD_CONFIG = current()
 SKETCH_FOLDER = str(project_path(ROOT, BUILD_CONFIG['paths']['sketch']))
 
@@ -531,6 +531,7 @@ def build_sketch(verbose: bool = False) -> Tuple[bool, Optional[str]]:
         "--output-dir", firmware_dir,
         "-v",  # Always verbose to capture libraries for build log
         "-e",
+        *partition_build_properties(PARTITIONS_CSV),
     ]
 
     # Add local libraries path if it exists
@@ -582,6 +583,14 @@ def build_sketch(verbose: bool = False) -> Tuple[bool, Optional[str]]:
 
         if process.returncode != 0:
             print_color(f"❌ Compilation failed (see build.log for details)", "red")
+            return False, None
+
+        # The table Arduino compiled must be the CSV of the selected configuration.
+        table = os.path.join(BUILD_PATH, f"{SKETCH_NAME}.partitions.bin")
+        try:
+            check_table_matches(PARTITIONS_CSV, Path(table).read_bytes())
+        except (ValueError, OSError) as exc:
+            print_color(f"❌ Compiled partition table differs from {os.path.basename(PARTITIONS_CSV)}: {exc}", "red")
             return False, None
 
         print_color("✅ Compilation successful", "green")
@@ -739,7 +748,7 @@ def get_partition_size(partition_name: str = "app0") -> Optional[int]:
     Read the actual app partition size from partitions.csv.
     Returns the size in bytes, or None if not found.
     """
-    partitions_file = os.path.join(SKETCH_FOLDER, "partitions.csv")
+    partitions_file = PARTITIONS_CSV
     if not os.path.exists(partitions_file):
         return None
 
@@ -2344,7 +2353,7 @@ Un wrapper de projet peut ajouter ses propres commandes.
 
     if args.info:
         print_color("\nConfiguration:", "bold")
-        print(f"  Configuration: {ROOT / 'build-config.json'}")
+        print(f"  Configuration: {ROOT / config_name()}")
         print(f"  Firmware: {FW_VERSION} (depuis {BUILD_CONFIG['paths']['version_header']})")
         print(f"  Core requis: {BUILD_CONFIG['core']['id']} {BUILD_CONFIG['core']['version']}")
         print(f"  Carte: {BUILD_CONFIG['board']['id']} ({BUILD_CONFIG['chip']})")
