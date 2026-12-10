@@ -2409,10 +2409,20 @@ Un wrapper de projet peut ajouter ses propres commandes.
         else:
             print_color(f"✅ All {len(passed)} library requirements satisfied", "green")
 
-        # SxS can generate a boot-display header from a synchronized catalog.
+        # Headers of the boot banner (esp32-console spec, section 10), when build-config.json declares them:
+        # paths.libraries_header (written only when the list changes) and paths.build_stamp_header (each build).
+        from arduino import libraries_header
+        try:
+            for written in libraries_header.generate(ROOT, BUILD_CONFIG):
+                print_color(f"   {written}", "blue")
+        except ValueError as exc:
+            print_color(f"❌ {exc}", "red")
+            sys.exit(1)
+
+        # SxS can generate a boot-display header from a synchronized catalog (legacy, when no libraries_header path).
         # This bench uses the checked requirements file and has no such display.
         manager = LibraryManager(SKETCH_FOLDER)
-        if os.path.isfile(manager.libraries_json):
+        if 'libraries_header' not in BUILD_CONFIG.get('paths', {}) and os.path.isfile(manager.libraries_json):
             if not manager.generate_libraries_header():
                 print_color("Failed to generate libraries header", "red")
                 sys.exit(1)
