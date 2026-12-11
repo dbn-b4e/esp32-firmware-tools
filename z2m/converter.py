@@ -57,7 +57,7 @@ def validate(value):
             seq=ep['clusters'][direction];require(isinstance(seq,list) and len(seq)<=64,'Invalid cluster list')
             for n in seq:integer(n,0,0xffff,'cluster id')
             require(len(seq)==len(set(seq)),'Duplicate cluster id');clusters[direction]=sorted(seq)
-        require(isinstance(ep['features'],list) and 1<=len(ep['features'])<=4,'Expected 1 to 4 standard features')
+        require(isinstance(ep['features'],list) and len(ep['features'])<=4,'Expected 0 to 4 standard features')
         features=[];types=set()
         for f in ep['features']:
             fields(f,['type','property','reporting'],['type'],'feature');kind=f['type']

@@ -68,4 +68,14 @@ class ConverterTests(unittest.TestCase):
    with self.assertRaises(ValueError):a.load_descriptor(p)
    p.write_bytes(b'x'*65537)
    with self.assertRaises(ValueError):a.load_descriptor(p)
+class NodeEndpointTests(unittest.TestCase):
+ """B4E zone-node, lot 2 of milestone 2: endpoint 1 carries Basic, Identify and the OTA client, and no feature."""
+ def test_endpoint_without_feature(self):
+  from z2m import converter
+  d=descriptor();d['ota']=True
+  d['endpoints'].insert(0,{'id':1,'name':'node','clusters':{'input':[0,3],'output':[25]},'features':[]})
+  code=converter.generate(d)
+  self.assertIn('"node": 1',code);self.assertIn('ota: true',code)
+  d['endpoints'][0]['clusters']['input'].append(6)   # a server cluster with no feature stays refused
+  with self.assertRaises(ValueError):converter.generate(d)
 if __name__=='__main__':unittest.main()
