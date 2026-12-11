@@ -3,7 +3,7 @@ from functools import lru_cache
 import os
 from pathlib import Path
 import subprocess
-from .project import current,fqbn,project_path,require
+from .project import arduino_libs_properties,current,fqbn,project_path,require
 
 
 def parse_properties(text):
@@ -14,7 +14,7 @@ def parse_properties(text):
 def build_properties():
     root,c=current();work=project_path(root,c['paths']['build'])/'tool-properties'
     work.mkdir(parents=True,exist_ok=True)
-    cmd=['arduino-cli','compile','--fqbn',fqbn(c),'--build-path',str(work),'--show-properties',str(project_path(root,c['paths']['sketch']))]
+    cmd=['arduino-cli','compile','--fqbn',fqbn(c),'--build-path',str(work),*arduino_libs_properties(c),'--show-properties',str(project_path(root,c['paths']['sketch']))]
     result=subprocess.run(cmd,capture_output=True,text=True,timeout=90)
     require(result.returncode==0,'Cannot read selected Arduino build properties: '+result.stderr[-1000:])
     properties=parse_properties(result.stdout)

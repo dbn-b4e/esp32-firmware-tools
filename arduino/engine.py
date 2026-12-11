@@ -42,7 +42,7 @@ from .partitions import validate_layout, partition_build_properties, check_table
 # ============================================================================
 
 # This is an internal engine. User configuration and entry point live at repo root.
-from .project import load_config, fqbn, project_path, firmware_version, check_environment
+from .project import load_config, fqbn, project_path, firmware_version, check_environment, arduino_libs_properties, verify_arduino_libs
 from .project import current, config_name
 ROOT, BUILD_CONFIG = current()
 SKETCH_FOLDER = str(project_path(ROOT, BUILD_CONFIG['paths']['sketch']))
@@ -512,6 +512,13 @@ def build_sketch(verbose: bool = False) -> Tuple[bool, Optional[str]]:
     if not validate_partition_file():
         return False, None
 
+    # Pinned precompiled libraries: checked before every compilation (--build and --auto alike)
+    try:
+        verify_arduino_libs(BUILD_CONFIG)
+    except ValueError as error:
+        print_color(f"❌ {error}", "red")
+        return False, None
+
     ensure_build_dir()
 
     # Create firmware output directory
@@ -532,6 +539,7 @@ def build_sketch(verbose: bool = False) -> Tuple[bool, Optional[str]]:
         "-v",  # Always verbose to capture libraries for build log
         "-e",
         *partition_build_properties(PARTITIONS_CSV),
+        *arduino_libs_properties(BUILD_CONFIG),
     ]
 
     # Add local libraries path if it exists

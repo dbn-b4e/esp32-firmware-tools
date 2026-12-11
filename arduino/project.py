@@ -106,10 +106,59 @@ def check_environment(root,config,core_list=None):
     lines=project_path(root,config['paths']['requirements']).read_text().splitlines()
     requirements=[x.strip() for x in lines if x.strip() and not x.lstrip().startswith('#')]
     require(requirements and all(re.fullmatch(r'.+?(==|>=|>|<=|<)\d+(?:\.\d+)*',x) for x in requirements),'Invalid library requirements')
-    result=dict(version=firmware_version(root,config)[1],core=config['core']['version'],maximum_size=rows['app0'][3],zigbee_changed_files=[])
+    libs=verify_arduino_libs(config)
+    result=dict(version=firmware_version(root,config)[1],core=config['core']['version'],maximum_size=rows['app0'][3],zigbee_changed_files=[],
+                arduino_libs=str(libs) if libs else 'core')
     p=policy(root,config)
     if p is not None:result.update(p.check_environment(root,config,cores))
     return result
+
+
+def arduino_libs(config):
+    """Optional precompiled ESP-IDF libraries in place of the core's own (tools.esp32-arduino-libs.path): a folder outside
+    the project, pinned by its file count and the SHA-256 of its listing ("<sha256>  <path>" per file, sorted by path).
+    bootloader "core": the bootloader stays the core's precompiled one, already on the boards. None: the core's libraries."""
+    libs=config.get('arduino_libs')
+    if libs is None:return None
+    require(isinstance(libs,dict) and set(libs)=={'path','files','sha256','bootloader'},'arduino_libs needs path, files, sha256 and bootloader')
+    require(isinstance(libs['path'],str) and (libs['path'].startswith('/') or libs['path'].startswith('~/')),'arduino_libs.path must be absolute or start with ~/')
+    require(type(libs['files']) is int and libs['files']>0 and isinstance(libs['sha256'],str) and re.fullmatch(r'[0-9a-f]{64}',libs['sha256']),
+            'arduino_libs: invalid fingerprint')
+    require(libs['bootloader']=='core','arduino_libs.bootloader: only "core" (the bootloader the boards already hold)')
+    return Path(os.path.expanduser(libs['path']))
+
+
+def libs_fingerprint(folder):
+    """(file count, SHA-256 of the sorted listing); a symbolic link is refused (it could point anywhere)."""
+    folder=Path(folder);lines=[]
+    for p in sorted(folder.rglob('*'),key=lambda x:x.relative_to(folder).as_posix()):
+        require(not p.is_symlink(),f'Symbolic link refused in pinned libraries: {p}')
+        if p.is_file():
+            h=hashlib.sha256()
+            with p.open('rb') as f:
+                for block in iter(lambda:f.read(1<<20),b''):h.update(block)
+            lines.append(f'{h.hexdigest()}  {p.relative_to(folder).as_posix()}\n')
+    return len(lines),hashlib.sha256(''.join(lines).encode()).hexdigest()
+
+
+def verify_arduino_libs(config):
+    """Refuses to build when the pinned libraries are missing or differ by a single byte."""
+    folder=arduino_libs(config)
+    if folder is None:return None
+    require(folder.is_dir(),f'Pinned libraries missing: {folder}')
+    count,digest=libs_fingerprint(folder);libs=config['arduino_libs']
+    require(count==libs['files'] and digest==libs['sha256'],
+            f"Pinned libraries differ: {folder} holds {count} files, SHA-256 {digest}; expected {libs['files']} files, {libs['sha256']}")
+    return folder
+
+
+def arduino_libs_properties(config):
+    """arduino-cli build properties of the pinned libraries; the bootloader recipe keeps the core's precompiled ELF."""
+    folder=arduino_libs(config)
+    if folder is None:return []
+    boot=('recipe.hooks.prebuild.4.pattern="{tools.esptool_py.path}/{tools.esptool_py.cmd}" {recipe.hooks.prebuild.4.pattern_args} '
+          '"{build.path}/{build.project_name}.bootloader.bin" "{runtime.tools.{build.chip_variant}-libs.path}/bin/bootloader_{build.boot}_{build.boot_freq}.elf"')
+    return ['--build-property',f'tools.esp32-arduino-libs.path={folder}','--build-property',boot]
 
 
 def current():

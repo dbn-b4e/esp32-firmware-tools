@@ -73,4 +73,38 @@ class ProjectTests(unittest.TestCase):
   props=partition_build_properties('/p/sketch/partitions-s31.csv')
   self.assertIn('recipe.hooks.prebuild.3.pattern=/bin/cp -f "/p/sketch/partitions-s31.csv" "{build.path}/partitions.csv"',props)
   self.assertEqual(props.count('--build-property'),2)
+class ArduinoLibsTests(unittest.TestCase):
+ """Pinned precompiled ESP-IDF libraries (B4E S31, voie c): verified before every build, passed to arduino-cli."""
+ def setUp(self):
+  from arduino import project
+  self.p=project
+ def folder(self,root):
+  (root/'lib').mkdir(parents=True);(root/'lib/libx.a').write_bytes(b'archive');(root/'sdkconfig').write_text('CONFIG_X=y\n')
+  return root
+ def config(self,folder,files,digest):
+  return {'arduino_libs':{'path':str(folder),'files':files,'sha256':digest,'bootloader':'core'}}
+ def test_fingerprint_counts_files_and_follows_every_byte(self):
+  with tempfile.TemporaryDirectory(dir=ROOT/'tests') as t:
+   f=self.folder(Path(t)/'libs');n,d=self.p.libs_fingerprint(f);self.assertEqual(n,2);self.assertRegex(d,r'^[0-9a-f]{64}$')
+   self.assertEqual(self.p.verify_arduino_libs(self.config(f,n,d)),f)
+   (f/'lib/libx.a').write_bytes(b'archivE')
+   with self.assertRaisesRegex(ValueError,'differ'):self.p.verify_arduino_libs(self.config(f,n,d))
+   (f/'lib/libx.a').write_bytes(b'archive');(f/'extra.h').write_text('')
+   with self.assertRaisesRegex(ValueError,'differ'):self.p.verify_arduino_libs(self.config(f,n,d))
+   (f/'extra.h').unlink();(f/'link').symlink_to(f/'sdkconfig')
+   with self.assertRaisesRegex(ValueError,'Symbolic'):self.p.verify_arduino_libs(self.config(f,n,d))
+ def test_missing_folder_and_bad_fields_refused(self):
+  with self.assertRaisesRegex(ValueError,'missing'):self.p.verify_arduino_libs(self.config('/nonexistent/libs',1,'0'*64))
+  for bad in ({'path':'relative/libs'},{'files':0},{'sha256':'abc'},{'bootloader':'ours'}):
+   c=self.config('/x',1,'0'*64);c['arduino_libs'].update(bad)
+   with self.subTest(bad=bad),self.assertRaises(ValueError):self.p.arduino_libs(c)
+  c=self.config('/x',1,'0'*64);c['arduino_libs']['extra']=1
+  with self.assertRaises(ValueError):self.p.arduino_libs(c)
+ def test_properties_point_to_the_libraries_and_keep_the_core_bootloader(self):
+  self.assertEqual(self.p.arduino_libs_properties({}),[])
+  props=self.p.arduino_libs_properties(self.config('~/esp/libs/esp32s31',1,'0'*64))
+  self.assertEqual(props[:2],['--build-property','tools.esp32-arduino-libs.path='+str(Path.home()/'esp/libs/esp32s31')])
+  self.assertEqual(props[2],'--build-property')
+  self.assertTrue(props[3].startswith('recipe.hooks.prebuild.4.pattern='))
+  self.assertIn('{runtime.tools.{build.chip_variant}-libs.path}/bin/bootloader_{build.boot}_{build.boot_freq}.elf',props[3])
 if __name__=='__main__':unittest.main()
