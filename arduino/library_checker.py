@@ -2,14 +2,16 @@
 """
 Library Requirements Checker for Arduino Projects
 
-Checks installed arduino-cli libraries against requirements specified in arduino_libraries.txt
+Checks the libraries the build uses (sketch libraries/ folder, then arduino-cli user libraries, then core libraries)
+against requirements specified in arduino_libraries.txt
 """
 
 import os
 from common.console import safe_print as print
+from pathlib import Path
 import re
 import subprocess
-from typing import Dict, List, Tuple, Optional
+from typing import Dict, List, NamedTuple, Tuple, Optional
 
 # Colors for terminal output
 COLORS = {
@@ -129,87 +131,149 @@ def parse_requirements_file(filepath: str) -> List[LibraryRequirement]:
     return requirements
 
 
-def get_core_libraries() -> Dict[str, str]:
+# ============================================================================
+# LIBRARY RESOLUTION (esp32-console spec, section 10.4)
+# One resolution - folder and version of each library, as the build uses it - serves the requirements check below and
+# the generated libraries.h (libraries_header.py).
+# ============================================================================
+
+# Architecture of every board of the esp32:esp32 core, the only core this engine builds with (project.load_config).
+ARCH = 'esp32'
+
+
+class Library(NamedTuple):
+    """A library as the build would use it. location: 'sketch' (the sketch's own libraries/ folder, given to
+    arduino-cli with --libraries), 'user' (arduino-cli user libraries) or 'core' (bundled with the board package)."""
+    version: str
+    folder: Path
+    location: str
+
+    @property
+    def local(self) -> bool:
+        return self.location == 'sketch'
+
+
+def read_properties(folder) -> Optional[Dict[str, str]]:
+    """The keys of a library folder's library.properties, None when the folder has none."""
+    path = Path(folder) / 'library.properties'
+    if not path.is_file():
+        return None
+    values = {}
+    for line in path.read_text(errors='replace').splitlines():
+        if '=' in line:
+            key, value = line.split('=', 1)
+            values[key.strip()] = value.strip()
+    return values
+
+
+def user_library_dirs() -> List[Path]:
+    """The arduino-cli user libraries (sketchbook), ~/Documents/Arduino/libraries by default."""
+    try:
+        out = subprocess.check_output(['arduino-cli', 'config', 'get', 'directories.user'], text=True,
+                                      stderr=subprocess.DEVNULL).strip()
+        if out:
+            return [Path(out) / 'libraries']
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return [Path.home() / 'Documents' / 'Arduino' / 'libraries']
+
+
+def core_library_dir() -> Optional[Path]:
+    """libraries/ of the core selected for the project; None when it cannot be found (no core libraries then)."""
+    try:
+        from .toolchain import build_properties
+        return Path(build_properties()['runtime.platform.path']) / 'libraries'
+    except Exception:
+        return None
+
+
+def _library_folders(directory) -> List[Tuple[Path, Dict[str, str]]]:
+    """(folder, library.properties keys) of each library of a directory, sorted; nothing when it is absent."""
+    try:
+        folders = sorted(Path(directory).iterdir())
+    except OSError:
+        return []
+    found = []
+    for folder in folders:
+        values = read_properties(folder) if folder.is_dir() else None
+        if values is not None:
+            found.append((folder, values))
+    return found
+
+
+def _architecture_rank(values: Dict[str, str], arch: str) -> int:
+    """arduino-cli's first criterion between libraries of the same name: 2 = written for this architecture,
+    1 = any architecture ('*' or none declared), 0 = other architectures only. The location comes after it."""
+    declared = {a.strip() for a in values.get('architectures', '').split(',') if a.strip()}
+    if not declared or '*' in declared:
+        return 1
+    return 2 if arch in declared else 0
+
+
+def find_libraries(sketch_dir=None, user_dirs=None, core_dir=None, arch: str = ARCH) -> Dict[str, Library]:
+    """
+    {name: Library} of the libraries the build would use, by disk scan of library.properties:
+    - the sketch's libraries/ folder first (given to arduino-cli with --libraries: it always wins),
+    - then the user library folders (user_library_dirs() by default), named by their library.properties name,
+    - then the core's libraries (core_library_dir() by default, looked up only then; none when it cannot be found),
+      named by their folder as get_core_libraries() always did. A core library replaces a user one of the same name
+      only when it is written for the architecture and the user one is not (arduino-cli: architecture first, then
+      location).
+    In a folder, the first library of a name (sorted folders) wins. Folders without library.properties (legacy layout)
+    have no version and are skipped.
+    """
+    found = {}
+    if sketch_dir is not None:
+        for folder, values in _library_folders(Path(sketch_dir) / 'libraries'):
+            if 'name' in values and values['name'] not in found:
+                found[values['name']] = Library(values.get('version', '?'), folder, 'sketch')
+
+    ranks = {}
+    for directory in (user_library_dirs() if user_dirs is None else user_dirs):
+        for folder, values in _library_folders(directory):
+            if 'name' in values and values['name'] not in found:
+                found[values['name']] = Library(values.get('version', '?'), folder, 'user')
+                ranks[values['name']] = _architecture_rank(values, arch)
+
+    if core_dir is None:
+        core_dir = core_library_dir()
+    if core_dir is not None:
+        for folder, values in _library_folders(core_dir):
+            name = folder.name
+            if 'version' not in values:
+                continue
+            if name in found and (found[name].local or ranks[name] >= _architecture_rank(values, arch)):
+                continue
+            found[name] = Library(values['version'], folder, 'core')
+    return found
+
+
+def get_core_libraries(core_dir=None) -> Dict[str, str]:
     """
     Get ESP32 core libraries (WiFi, Preferences, LittleFS, etc.)
     These are bundled with the board package, not shown in arduino-cli lib list
-    Returns: {"Library Name": "3.3.3", ...}
+    Returns: {"Library Folder": "3.3.3", ...}; {} when the core folder cannot be found.
     """
-    libraries = {}
-
-    from .toolchain import build_properties
-    core_libs_dir = os.path.join(build_properties()['runtime.platform.path'], 'libraries')
-    try:
-        # Scan each library directory
-        for lib_name in os.listdir(core_libs_dir):
-            lib_dir = os.path.join(core_libs_dir, lib_name)
-            if not os.path.isdir(lib_dir):
-                continue
-
-            # Read library.properties file
-            props_file = os.path.join(lib_dir, "library.properties")
-            if os.path.exists(props_file):
-                with open(props_file, 'r') as f:
-                    for line in f:
-                        if line.startswith('version='):
-                            version = line.split('=')[1].strip()
-                            libraries[lib_name] = version
-                            break
-
-    except Exception as e:
-        # Silently fail - core libraries are optional for checking
-        pass
-
-    return libraries
+    if core_dir is None:
+        core_dir = core_library_dir()
+    if core_dir is None:
+        return {}
+    return {folder.name: values['version'] for folder, values in _library_folders(core_dir) if 'version' in values}
 
 
-def get_installed_libraries() -> Dict[str, str]:
+def get_installed_libraries(sketch_dir=None, user_dirs=None, core_dir=None) -> Dict[str, str]:
     """
-    Get installed arduino-cli libraries (user + core libraries).
-    Returns: {"Library Name": "1.2.3", ...}
+    Compatibility wrapper of find_libraries(): {"Library Name": "1.2.3", ...}
+    (user + core libraries, and the sketch's own libraries/ folder when sketch_dir is given).
     """
-    try:
-        result = subprocess.run(
-            ["arduino-cli", "lib", "list"],
-            capture_output=True,
-            text=True,
-            check=True
-        )
-
-        libraries = {}
-        for line in result.stdout.splitlines():
-            # Parse lines like: "Async TCP                 3.4.9    -         user     -"
-            # Format: Name, Installed, Available, Location, Description
-            parts = line.split()
-            if len(parts) >= 2:
-                # Library name might have spaces, version is next non-space token
-                # Find the version (looks like x.y.z)
-                for i, part in enumerate(parts):
-                    if re.match(r'^\d+\.\d+', part):
-                        # Everything before this is the library name
-                        name = ' '.join(parts[:i])
-                        version = part
-                        libraries[name] = version
-                        break
-
-        # Add ESP32 core libraries (WiFi, Preferences, LittleFS, etc.)
-        core_libs = get_core_libraries()
-        libraries.update(core_libs)
-
-        return libraries
-
-    except subprocess.CalledProcessError as e:
-        print_color(f"❌ Failed to get installed libraries: {e}", "red")
-        # Still try to get core libraries even if arduino-cli fails
-        return get_core_libraries()
-    except FileNotFoundError:
-        print_color(f"❌ arduino-cli not found. Please install it first.", "red")
-        return get_core_libraries()
+    return {name: lib.version for name, lib in find_libraries(sketch_dir, user_dirs, core_dir).items()}
 
 
-def check_requirements(requirements_file: str, verbose: bool = False) -> Tuple[bool, List[str], List[str]]:
+def check_requirements(requirements_file: str, verbose: bool = False, sketch_dir=None, user_dirs=None,
+                       core_dir=None) -> Tuple[bool, List[str], List[str]]:
     """
-    Check if all requirements are satisfied.
+    Check if all requirements are satisfied, against the libraries the build would use (find_libraries(): a library
+    of the sketch's own libraries/ folder satisfies or fails a requirement with ITS version).
 
     Returns:
         (all_satisfied, passed_checks, failed_checks)
@@ -220,7 +284,7 @@ def check_requirements(requirements_file: str, verbose: bool = False) -> Tuple[b
         print_color("⚠️  No requirements found to check", "yellow")
         return True, [], []
 
-    installed = get_installed_libraries()
+    installed = get_installed_libraries(sketch_dir, user_dirs, core_dir)
 
     if verbose:
         print_color(f"\n📚 Found {len(installed)} installed libraries", "blue")

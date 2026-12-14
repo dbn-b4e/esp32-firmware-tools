@@ -2259,7 +2259,7 @@ Un wrapper de projet peut ajouter ses propres commandes.
     # Library management modes
     if args.check_libraries:
         requirements_file = str(project_path(ROOT, BUILD_CONFIG["paths"]["requirements"]))
-        all_ok, passed, failed = check_requirements(requirements_file, verbose=True)
+        all_ok, passed, failed = check_requirements(requirements_file, verbose=True, sketch_dir=SKETCH_FOLDER)
         if not all_ok:
             sys.exit(1)
         return
@@ -2400,7 +2400,7 @@ Un wrapper de projet peut ajouter ses propres commandes.
         # Check library requirements before building
         print_color("\n📚 Checking library requirements...", "blue")
         requirements_file = str(project_path(ROOT, BUILD_CONFIG["paths"]["requirements"]))
-        all_ok, passed, failed = check_requirements(requirements_file, verbose=False)
+        all_ok, passed, failed = check_requirements(requirements_file, verbose=False, sketch_dir=SKETCH_FOLDER)
 
         if not all_ok:
             print_color("\n❌ Library requirements not satisfied!", "red")

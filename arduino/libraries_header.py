@@ -2,10 +2,12 @@
 
 Taken from b4e-zone-node tools/libraries_header.py (0268708) and its build stamp (d036ee6), made generic:
 - libraries.h lists the libraries the sketch really compiles with: each library of the requirements file
-  ("Name==version" or "Name>=version" lines, already checked by the engine) with the version found on disk (the
-  sketch's own libraries/ folder first, then the user libraries), plus every library of the sketch's libraries/ folder,
-  with its short Git SHA (and +dirty) when it is a Git checkout. No date: the file changes only with the list, and it is
-  written only when its content changes (no rebuild, no dirty tree). --check: exit 1 when it differs.
+  ("Name==version" or "Name>=version" lines, already checked by the engine) with the version found on disk, plus every
+  library of the sketch's libraries/ folder, with its short Git SHA (and +dirty) when it is a Git checkout. Folders and
+  versions come from library_checker.find_libraries(), the resolution the requirements check uses too (spec 10.4):
+  the sketch's own libraries/ folder first, then the user libraries, then the core's. No date: the file changes only
+  with the list, and it is written only when its content changes (no rebuild, no dirty tree). --check: exit 1 when it
+  differs.
 - the build stamp header is written at each build: "date time sha[+dirty]" of the project, since the __DATE__ of a unit
   that arduino-cli did not recompile is stale.
 Names and versions only: nothing secret.
@@ -19,20 +21,9 @@ import re
 import subprocess
 import sys
 
+from arduino.library_checker import find_libraries, user_library_dirs
+
 REQUIREMENT = re.compile(r'(.+?)\s*(==|>=)\s*([0-9A-Za-z.+-]+)')
-
-
-def properties(folder):
-    """name and version of a library folder (library.properties), None when it is not a library."""
-    path = Path(folder) / 'library.properties'
-    if not path.is_file():
-        return None
-    values = {}
-    for line in path.read_text(errors='replace').splitlines():
-        if '=' in line:
-            key, value = line.split('=', 1)
-            values[key.strip()] = value.strip()
-    return (values['name'], values.get('version', '?')) if 'name' in values else None
 
 
 def requirements(path):
@@ -63,33 +54,21 @@ def git_suffix(folder):
     return f' ({sha}{"+dirty" if dirty else ""})'
 
 
-def resolve(requirements_path, sketch_dir, user_library_dirs, patched=()):
-    """[(name, version text)] sorted by name, without case. A required library not found raises ValueError."""
-    local = {}
+def resolve(requirements_path, sketch_dir, user_library_dirs, patched=(), core_dir=None):
+    """[(name, version text)] sorted by name, without case. A required library not found raises ValueError.
+    Libraries from find_libraries() (core_dir None: the selected core's, when it can be found)."""
     local_dir = Path(sketch_dir) / 'libraries'
-    if local_dir.is_dir():
-        for folder in sorted(local_dir.iterdir()):
-            found = properties(folder)
-            if found:
-                name, version = found
-                tag = ' (local, patched)' if name in patched else git_suffix(folder)
-                local[name] = version + tag
-    installed = {}
-    for directory in user_library_dirs:
-        directory = Path(directory)
-        if not directory.is_dir():
-            continue
-        for folder in sorted(directory.iterdir()):
-            found = properties(folder)
-            if found and found[0] not in installed:
-                installed[found[0]] = found[1]
-    result = dict(local)
+    found = find_libraries(sketch_dir, user_library_dirs, core_dir)
+    result = {}
+    for name, lib in found.items():
+        if lib.local:
+            result[name] = lib.version + (' (local, patched)' if name in patched else git_suffix(lib.folder))
     for name in requirements(requirements_path):
         if name in result:
             continue
-        if name not in installed:
+        if name not in found:
             raise ValueError(f'library "{name}" of {requirements_path} not found in {local_dir} nor in the user libraries')
-        result[name] = installed[name]
+        result[name] = found[name].version
     return sorted(result.items(), key=lambda item: item[0].lower())
 
 
@@ -128,18 +107,6 @@ def build_stamp(project_root, now=None, macro='B4E_BUILD_STAMP'):
     stamp = now + (git_suffix(project_root).replace(' (', ' ').rstrip(')') or ' no-git')
     return ('// Generated at each build by esp32-firmware-tools arduino/libraries_header.py - DO NOT EDIT, not versioned\n'
             f'#pragma once\n#define {macro} {quote(stamp)}\n')
-
-
-def user_library_dirs():
-    """The arduino-cli user libraries (sketchbook), ~/Documents/Arduino/libraries by default."""
-    try:
-        out = subprocess.check_output(['arduino-cli', 'config', 'get', 'directories.user'], text=True,
-                                      stderr=subprocess.DEVNULL).strip()
-        if out:
-            return [Path(out) / 'libraries']
-    except (OSError, subprocess.CalledProcessError):
-        pass
-    return [Path.home() / 'Documents' / 'Arduino' / 'libraries']
 
 
 def generate(root, config, check=False):
