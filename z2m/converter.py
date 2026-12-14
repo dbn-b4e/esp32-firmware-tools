@@ -13,7 +13,21 @@ if not __package__:
 from common.console import safe_print as print
 
 MAX_BYTES=65536
-CLUSTERS={'on_off':6,'binary_input':15,'temperature':1026,'humidity':1029}
+CLUSTERS={'on_off':6,'binary_input':15,'temperature':1026,'pressure':1027,'humidity':1029}
+# Measured values outside this domain are the ZCL invalid values (0x8000, 0xFFFF): published as null (B4E zone-node C6
+# converter, DS18B20 slots; lot 3 of milestone 2).
+VALID={'temperature':'(v) => v > -327','humidity':'(v) => v >= 0 && v <= 100','pressure':'(v) => v > 0'}
+NULL_INVALID=('const nullInvalid = (extend, valid) => {\n'
+    '    for (const converter of extend.fromZigbee) {\n'
+    '        const convert = converter.convert;\n'
+    '        converter.convert = (model, msg, publish, options, meta) => {\n'
+    '            const state = convert(model, msg, publish, options, meta);\n'
+    "            if (state) for (const key of Object.keys(state)) if (typeof state[key] === 'number' && !valid(state[key])) state[key] = null;\n"
+    '            return state;\n'
+    '        };\n'
+    '    }\n'
+    '    return extend;\n'
+    '};\n\n')
 
 
 def require(ok,message):
@@ -67,7 +81,7 @@ def validate(value):
             item={'type':kind}
             if kind=='binary_input':item['property']=text(f.get('property','state'),32,'binary property',True)
             else:require('property' not in f,'Property override is supported only for binary_input')
-            base=item['property'] if kind=='binary_input' else {'on_off':'state','temperature':'temperature','humidity':'humidity'}[kind]
+            base=item['property'] if kind=='binary_input' else {'on_off':'state','temperature':'temperature','humidity':'humidity','pressure':'pressure'}[kind]
             prop=base+'_'+name
             require(prop not in properties,'Duplicate final property: '+prop);properties.add(prop)
             if 'reporting' in f:
@@ -115,10 +129,12 @@ def generate(value):
             elif kind=='binary_input':
                 options={'name':f['property'],'cluster':'genBinaryInput','attribute':'presentValue','valueOn':[True,1],'valueOff':[False,0],'access':'STATE_GET','endpointName':name,'reporting':f.get('reporting',{'min':0,'max':60,'change':1})};method='binary'
             else:
-                options={'endpointNames':[name],'reporting':f.get('reporting',{'min':5,'max':60,'change':10 if kind=='temperature' else 100})};method=kind
-            extends.append('m.'+method+'('+j(options)+')')
+                change={'temperature':10,'humidity':100,'pressure':1}[kind]
+                options={'endpointNames':[name],'reporting':f.get('reporting',{'min':5,'max':60,'change':change})};method=kind
+            call='m.'+method+'('+j(options)+')'
+            extends.append('nullInvalid('+call+', '+VALID[kind]+')' if kind in VALID else call)
     return ('// Generated from firmware capabilities; edit the firmware descriptor.\n'
-        "import * as m from 'zigbee-herdsman-converters/lib/modernExtend';\n\n"
+        "import * as m from 'zigbee-herdsman-converters/lib/modernExtend';\n\n"+(NULL_INVALID if any(e.startswith('nullInvalid(') for e in extends) else '')+
         'export default {\n    fingerprint: '+j([{'modelID':device['model'],'manufacturerName':device['manufacturer']}])+',\n'
         '    model: '+j(device['model'])+',\n    vendor: '+j(device['manufacturer'])+',\n'
         '    description: '+j(device['description'])+',\n    ota: '+j(d['ota'])+',\n'

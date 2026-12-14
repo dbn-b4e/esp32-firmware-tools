@@ -78,6 +78,7 @@ avoir généré un support complet pour un cluster propriétaire inconnu.
 | `binary_input` | 15 genBinaryInput | `PROPRIETE_NOM` : booléen | GET, lecture seule |
 | `temperature` | 1026 msTemperatureMeasurement | `temperature_NOM` : °C | GET |
 | `humidity` | 1029 msRelativeHumidity | `humidity_NOM` : % | GET |
+| `pressure` | 1027 msPressureMeasurement | `pressure_NOM` : hPa | GET |
 
 `binary_input.property` vaut `state` par défaut ; choisir `pressed` pour un
 bouton. Les collisions de noms finaux sont refusées, y compris entre endpoints.
@@ -88,6 +89,14 @@ Le `property` personnalisé n’est accepté que pour l’entrée binaire.
 `0 <= min <= max <= 65534`, avec max au moins 1. `change` est en unités ZCL :
 0/1 pour le booléen, centièmes de °C ou centièmes de %. Il va de 0 à 32767 pour
 les mesures. Défauts : binaire 0/60/1, température 5/60/10, humidité 5/60/100.
+Pression : 5/60/1 (hPa).
+
+Une valeur ZCL invalide (0x8000 pour la température et la pression, 0xFFFF pour
+l'humidité : capteur absent ou en défaut) est publiée `null`, jamais comme une
+mesure : le convertisseur enveloppe chaque convertisseur `fromZigbee` de
+`m.temperature`, `m.humidity` et `m.pressure` (température ≤ −327, humidité hors
+0..100, pression ≤ 0), comme le faisait le convertisseur de la C6 pour ses sondes
+DS18B20.
 ON/OFF utilise le reporting standard modernExtend, sans override dans ce schéma.
 
 Le générateur encode les textes comme des données JSON, sans interpolation de

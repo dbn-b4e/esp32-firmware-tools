@@ -78,4 +78,30 @@ class NodeEndpointTests(unittest.TestCase):
   self.assertIn('"node": 1',code);self.assertIn('ota: true',code)
   d['endpoints'][0]['clusters']['input'].append(6)   # a server cluster with no feature stays refused
   with self.assertRaises(ValueError):converter.generate(d)
+class MeasureEndpointTests(unittest.TestCase):
+ """B4E zone-node, lot 3 of milestone 2: a measure endpoint carries temperature, humidity and pressure; the ZCL invalid
+ values (0x8000, 0xFFFF) are published as null, as the C6 converter did for its DS18B20 slots."""
+ def measure(self):
+  d=descriptor();d['endpoints'].append({'id':11,'name':'pressure','clusters':{'input':[0,3,1026,1027],'output':[]},'features':[{'type':'pressure'},{'type':'temperature'}]})
+  return d
+ def test_pressure_feature(self):
+  from z2m import converter
+  code=converter.generate(self.measure())
+  self.assertIn('m.pressure({"endpointNames": ["pressure"], "reporting": {"min": 5, "max": 60, "change": 1}})',code)
+  d=self.measure();d['endpoints'][-1]['clusters']['input'].remove(1027)
+  with self.assertRaises(ValueError):converter.generate(d)
+ def test_invalid_values_become_null(self):
+  from z2m import converter
+  code=converter.generate(self.measure())
+  self.assertIn('const nullInvalid = (extend, valid) => {',code)
+  self.assertIn('for (const converter of extend.fromZigbee) {',code)
+  self.assertIn('nullInvalid(m.temperature({"endpointNames": ["simulated"]',code)
+  self.assertIn(', (v) => v > -327)',code)
+  self.assertIn('nullInvalid(m.pressure(',code);self.assertIn(', (v) => v > 0)',code)
+  d=self.measure();d['endpoints'][-1]['clusters']['input'].append(1029);d['endpoints'][-1]['features'].append({'type':'humidity'})
+  self.assertIn(', (v) => v >= 0 && v <= 100)',converter.generate(d))
+ def test_no_helper_without_measures(self):
+  from z2m import converter
+  d=descriptor();d['endpoints']=[e for e in d['endpoints'] if e['id']!=30]
+  self.assertNotIn('nullInvalid',converter.generate(d))
 if __name__=='__main__':unittest.main()
