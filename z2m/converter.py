@@ -17,12 +17,15 @@ CLUSTERS={'on_off':6,'binary_input':15,'temperature':1026,'pressure':1027,'humid
 # Measured values outside this domain are the ZCL invalid values (0x8000, 0xFFFF): published as null (B4E zone-node C6
 # converter, DS18B20 slots; lot 3 of milestone 2).
 VALID={'temperature':'(v) => v > -327','humidity':'(v) => v >= 0 && v <= 100','pressure':'(v) => v > 0'}
-NULL_INVALID=('const nullInvalid = (extend, valid) => {\n'
+# The raw ZCL invalid value of each measured value, checked first: a calibration applied by Z2M cannot hide it.
+RAW_INVALID={'temperature':-32768,'humidity':65535,'pressure':-32768}
+NULL_INVALID=('const nullInvalid = (extend, raw, valid) => {\n'
     '    for (const converter of extend.fromZigbee) {\n'
     '        const convert = converter.convert;\n'
     '        converter.convert = (model, msg, publish, options, meta) => {\n'
     '            const state = convert(model, msg, publish, options, meta);\n'
-    "            if (state) for (const key of Object.keys(state)) if (typeof state[key] === 'number' && !valid(state[key])) state[key] = null;\n"
+    '            const invalid = msg && msg.data && msg.data.measuredValue === raw;\n'
+    "            if (state) for (const key of Object.keys(state)) if (typeof state[key] === 'number' && (invalid || !valid(state[key]))) state[key] = null;\n"
     '            return state;\n'
     '        };\n'
     '    }\n'
@@ -132,7 +135,7 @@ def generate(value):
                 change={'temperature':10,'humidity':100,'pressure':1}[kind]
                 options={'endpointNames':[name],'reporting':f.get('reporting',{'min':5,'max':60,'change':change})};method=kind
             call='m.'+method+'('+j(options)+')'
-            extends.append('nullInvalid('+call+', '+VALID[kind]+')' if kind in VALID else call)
+            extends.append('nullInvalid('+call+', '+str(RAW_INVALID[kind])+', '+VALID[kind]+')' if kind in VALID else call)
     return ('// Generated from firmware capabilities; edit the firmware descriptor.\n'
         "import * as m from 'zigbee-herdsman-converters/lib/modernExtend';\n\n"+(NULL_INVALID if any(e.startswith('nullInvalid(') for e in extends) else '')+
         'export default {\n    fingerprint: '+j([{'modelID':device['model'],'manufacturerName':device['manufacturer']}])+',\n'

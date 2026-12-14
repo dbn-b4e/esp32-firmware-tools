@@ -93,13 +93,35 @@ class MeasureEndpointTests(unittest.TestCase):
  def test_invalid_values_become_null(self):
   from z2m import converter
   code=converter.generate(self.measure())
-  self.assertIn('const nullInvalid = (extend, valid) => {',code)
+  self.assertIn('const nullInvalid = (extend, raw, valid) => {',code)
+  self.assertIn('msg.data.measuredValue === raw',code)
   self.assertIn('for (const converter of extend.fromZigbee) {',code)
   self.assertIn('nullInvalid(m.temperature({"endpointNames": ["simulated"]',code)
-  self.assertIn(', (v) => v > -327)',code)
-  self.assertIn('nullInvalid(m.pressure(',code);self.assertIn(', (v) => v > 0)',code)
+  self.assertIn(', -32768, (v) => v > -327)',code)
+  self.assertIn('nullInvalid(m.pressure(',code);self.assertIn(', -32768, (v) => v > 0)',code)
   d=self.measure();d['endpoints'][-1]['clusters']['input'].append(1029);d['endpoints'][-1]['features'].append({'type':'humidity'})
-  self.assertIn(', (v) => v >= 0 && v <= 100)',converter.generate(d))
+  self.assertIn(', 65535, (v) => v >= 0 && v <= 100)',converter.generate(d))
+ def test_null_wrapper_runs_under_node(self):
+  """The generated wrapper executed (node, with a stand-in for modernExtend): the raw invalid value and a value out of
+  its domain give null, a measure passes (review m2-l3-claude, P2-4)."""
+  import shutil
+  node=shutil.which('node')
+  if not node:self.skipTest('node unavailable')
+  from z2m import converter
+  code=converter.generate(self.measure())
+  fake=("const conv=(key,scale)=>()=>({fromZigbee:[{convert:(model,msg)=>({[key]:msg.data.measuredValue/scale})}]});\n"
+        "export const deviceEndpoints=()=>({});export const onOff=()=>({fromZigbee:[]});export const binary=()=>({fromZigbee:[]});\n"
+        "export const temperature=conv('temperature',100);export const pressure=conv('pressure',1);export const humidity=conv('humidity',100);\n")
+  runner=("import def from './converter.mjs';const out=[];\n"
+          "for(const e of def.extend)for(const c of (e.fromZigbee||[])){out.push(c.convert(null,{data:{measuredValue:-32768}},null,{},{}));"
+          "out.push(c.convert(null,{data:{measuredValue:2134}},null,{},{}));}\nconsole.log(JSON.stringify(out));\n")
+  folder=ROOT/'tmp'/'z2m-null-test';folder.mkdir(parents=True,exist_ok=True)
+  (folder/'fake.mjs').write_text(fake)
+  (folder/'converter.mjs').write_text(code.replace("'zigbee-herdsman-converters/lib/modernExtend'","'./fake.mjs'"))
+  (folder/'run.mjs').write_text(runner)
+  out=subprocess.run([node,str(folder/'run.mjs')],capture_output=True,text=True,timeout=20)
+  self.assertEqual(out.returncode,0,out.stderr)
+  self.assertEqual(json.loads(out.stdout),[{'pressure':None},{'pressure':2134},{'temperature':None},{'temperature':21.34},{'temperature':None},{'temperature':21.34}])
  def test_no_helper_without_measures(self):
   from z2m import converter
   d=descriptor();d['endpoints']=[e for e in d['endpoints'] if e['id']!=30]
