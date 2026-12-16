@@ -71,7 +71,8 @@ class ProjectTests(unittest.TestCase):
   from arduino.partitions import partition_build_properties
   self.assertEqual(partition_build_properties('/p/sketch/partitions.csv'),[])
   props=partition_build_properties('/p/sketch/partitions-s31.csv')
-  self.assertIn('recipe.hooks.prebuild.3.pattern=/bin/cp -f "/p/sketch/partitions-s31.csv" "{build.path}/partitions.csv"',props)
+  csv=str(Path('/p/sketch/partitions-s31.csv'))   # the engine quotes the native path (backslashes on Windows)
+  self.assertIn(f'recipe.hooks.prebuild.3.pattern=/bin/cp -f "{csv}" "{{build.path}}/partitions.csv"',props)
   self.assertEqual(props.count('--build-property'),2)
 class ArduinoLibsTests(unittest.TestCase):
  """Pinned precompiled ESP-IDF libraries (B4E S31, voie c): verified before every build, passed to arduino-cli."""
@@ -83,6 +84,8 @@ class ArduinoLibsTests(unittest.TestCase):
   return root
  def config(self,folder,files,digest):
   return {'arduino_libs':{'path':str(folder),'files':files,'sha256':digest,'bootloader':'core'}}
+ # arduino_libs.path is POSIX by design (absolute "/..." or "~/..."), and the test also needs symbolic links.
+ @unittest.skipIf(sys.platform=='win32','pinned library paths are POSIX-only (arduino_libs.path)')
  def test_fingerprint_counts_files_and_follows_every_byte(self):
   with tempfile.TemporaryDirectory(dir=ROOT/'tests') as t:
    f=self.folder(Path(t)/'libs');n,d=self.p.libs_fingerprint(f);self.assertEqual(n,2);self.assertRegex(d,r'^[0-9a-f]{64}$')
