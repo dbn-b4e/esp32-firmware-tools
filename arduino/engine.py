@@ -541,6 +541,8 @@ def build_sketch(verbose: bool = False) -> Tuple[bool, Optional[str]]:
         *partition_build_properties(PARTITIONS_CSV),
         *arduino_libs_properties(BUILD_CONFIG),
     ]
+    for key, value in BUILD_CONFIG.get("build_properties", {}).items():
+        cmd.extend(["--build-property", f"{key}={value}"])
 
     # Add local libraries path if it exists
     if os.path.exists(libraries_dir):
@@ -2372,6 +2374,10 @@ Un wrapper de projet peut ajouter ses propres commandes.
             print(f"  Adaptation Zigbee: {BUILD_CONFIG['local_zigbee']['patched_file']}")
         print(f"  Sketch: {SKETCH_NAME}")
         print(f"  FQBN: {FQBN}")
+        if BUILD_CONFIG.get("build_properties"):
+            print("  Build properties:")
+            for key, value in BUILD_CONFIG["build_properties"].items():
+                print(f"    {key}={value}")
         print(f"  Build Path: {BUILD_PATH}")
         print(f"  Firmware Dir: {FIRMWARE_DIR}")
         print(f"  Baud Rate: {BAUD_RATE}")

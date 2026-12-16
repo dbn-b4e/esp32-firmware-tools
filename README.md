@@ -55,6 +55,30 @@ B4E (base `bd707ec`, auteur David Baldwin / B4E). Les modules `arduino/project.p
 `arduino/toolchain.py` séparent configuration, politiques et découverte des
 outils Arduino. `common/console.py` reste indépendant du compilateur.
 
+## Per-board build properties
+
+Add the optional `build_properties` object to the board's `build-config.json`
+or `build-config.<profile>.json`. Its keys and values are strings. The engine
+passes each entry as `--build-property key=value` after its own build
+properties. Use `--info` to see the entries for the selected configuration.
+Set `ESP32_BUILD_CONFIG` to the profile filename to select it.
+
+Allowed keys are `compiler.c.extra_flags`, `compiler.cpp.extra_flags`,
+`compiler.S.extra_flags`, `compiler.c.elf.extra_flags` and
+`compiler.ar.extra_flags`.
+
+Each value is at most 1,024 characters and must contain one or more
+space-separated `-DNAME` or `-DNAME=VALUE` tokens. Names match
+`[A-Za-z_][A-Za-z0-9_]*` and values match `[A-Za-z0-9_.+-]+`.
+
+```json
+{
+  "build_properties": {
+    "compiler.cpp.extra_flags": "-DENABLE_FEATURE -DBUFFER_SIZE=12288"
+  }
+}
+```
+
 ## Matter : code d'appairage propre (essais)
 
 `matter/commissioning.py` génère une identité d'appairage Matter à la place du code

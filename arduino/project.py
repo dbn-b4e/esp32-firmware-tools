@@ -41,6 +41,29 @@ def policy(root, config):
 
 CONFIG_ENV='ESP32_BUILD_CONFIG'
 
+BUILD_PROPERTY_KEYS = frozenset({
+    'compiler.c.extra_flags',
+    'compiler.cpp.extra_flags',
+    'compiler.S.extra_flags',
+    'compiler.c.elf.extra_flags',
+    'compiler.ar.extra_flags',
+})
+MAX_BUILD_PROPERTY_LENGTH = 1024
+_DEFINE_TOKEN = r'-D[A-Za-z_][A-Za-z0-9_]*(?:=[A-Za-z0-9_.+-]+)?'
+_DEFINE_FLAGS = re.compile(rf'{_DEFINE_TOKEN}(?: +{_DEFINE_TOKEN})*')
+
+
+def _validate_build_properties(properties):
+    require(isinstance(properties, dict), 'build_properties must be a JSON object')
+    for key, value in properties.items():
+        require(key in BUILD_PROPERTY_KEYS, f'build_properties: unsupported key {key!r}')
+        label = f'build_properties[{key!r}]'
+        require(isinstance(value, str), f'{label} must be a string')
+        require(len(value) <= MAX_BUILD_PROPERTY_LENGTH,
+                f'{label} must be at most {MAX_BUILD_PROPERTY_LENGTH} characters')
+        require(_DEFINE_FLAGS.fullmatch(value),
+                f'{label} must contain space-separated -DNAME or -DNAME=VALUE tokens')
+
 
 def config_name(environ=None):
     """build-config.json, or build-config.<profile>.json chosen by ESP32_BUILD_CONFIG (one sketch, several boards)."""
@@ -70,6 +93,7 @@ def load_config(root):
         partitions=project_path(root,c['paths']['partitions'])
         require(partitions.parent==sketch and partitions.suffix=='.csv','Partition CSV must be a .csv file of the sketch folder')
         require(type(c['upload_baud']) is int and 0<c['upload_baud']<=2000000,'Invalid upload baud')
+        _validate_build_properties(c.get('build_properties', {}))
         p=policy(root,c)
         if p is not None:p.validate_config(root,c)
         return c
