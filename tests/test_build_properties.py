@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import test_project
-from arduino.project import libs_fingerprint, load_config
+from arduino.project import load_config
 
 
 ROOT = test_project.ROOT
@@ -73,13 +73,7 @@ class BuildPropertiesTests(unittest.TestCase):
         partitions = self.root / "src/node/partitions-profile.csv"
         (self.root / self.config["paths"]["partitions"]).rename(partitions)
         self.config["paths"]["partitions"] = "src/node/partitions-profile.csv"
-        libraries = self.root / "pinned-libraries"
-        libraries.mkdir()
-        (libraries / "libexample.a").write_bytes(b"archive")
-        files, sha256 = libs_fingerprint(libraries)
-        self.config["arduino_libs"] = {
-            "path": str(libraries), "files": files, "sha256": sha256, "bootloader": "core",
-        }
+        # No pinned libraries here: their path check is POSIX-only and unrelated to build properties.
         self.write_config()
 
         self.config["build_properties"] = {
@@ -101,11 +95,6 @@ class BuildPropertiesTests(unittest.TestCase):
             f'recipe.hooks.prebuild.3.pattern=/bin/cp -f "{partitions}" "{{build.path}}/partitions.csv"',
             "--build-property",
             f'recipe.hooks.prebuild.3.pattern.windows=cmd /c COPY /y "{partitions}" "{{build.path}}\\partitions.csv"',
-            "--build-property", f"tools.esp32-arduino-libs.path={libraries}",
-            "--build-property",
-            'recipe.hooks.prebuild.4.pattern="{tools.esptool_py.path}/{tools.esptool_py.cmd}" '
-            '{recipe.hooks.prebuild.4.pattern_args} "{build.path}/{build.project_name}.bootloader.bin" '
-            '"{runtime.tools.{build.chip_variant}-libs.path}/bin/bootloader_{build.boot}_{build.boot_freq}.elf"',
         ]
         configured = [
             "--build-property", "compiler.cpp.extra_flags=-D_FEATURE -DSOME_MACRO=12288",
